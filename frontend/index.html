@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>CCTV Crowd Monitoring Prototype</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #0f172a;
+      color: #e5e7eb;
+    }
+
+    header {
+      padding: 16px 24px;
+      background: #020617;
+      border-bottom: 1px solid #334155;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 22px;
+    }
+
+    .muted {
+      color: #94a3b8;
+    }
+
+    .controls {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      padding: 16px 24px;
+      background: #111827;
+      border-bottom: 1px solid #334155;
+      flex-wrap: wrap;
+    }
+
+    button, input, select {
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      background: #1e293b;
+      color: #e5e7eb;
+    }
+
+    button {
+      cursor: pointer;
+      font-weight: bold;
+    }
+
+    button:hover {
+      background: #334155;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 16px;
+      padding: 16px 24px;
+    }
+
+    .panel {
+      background: #111827;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .video-wrap {
+      position: relative;
+      width: 100%;
+      background: black;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    video, canvas {
+      width: 100%;
+      display: block;
+      border-radius: 10px;
+    }
+
+    canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      pointer-events: none;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .card {
+      background: #1e293b;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #334155;
+    }
+
+    .card .label {
+      color: #94a3b8;
+      font-size: 12px;
+    }
+
+    .card .value {
+      font-size: 22px;
+      margin-top: 4px;
+      font-weight: bold;
+    }
+
+    .alert {
+      padding: 10px;
+      margin-bottom: 8px;
+      border-radius: 8px;
+      background: #451a03;
+      border: 1px solid #f97316;
+      font-size: 14px;
+    }
+
+    .bottom {
+      padding: 0 24px 24px;
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 16px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    th, td {
+      padding: 8px;
+      border-bottom: 1px solid #334155;
+      text-align: left;
+    }
+
+    tr {
+      cursor: pointer;
+    }
+
+    tr:hover {
+      background: #1e293b;
+    }
+
+    .selected-box {
+      line-height: 1.8;
+    }
+
+    .status {
+      color: #fbbf24;
+      font-weight: bold;
+    }
+
+    #loading {
+      color: #fbbf24;
+      font-weight: bold;
+    }
+
+    .definition {
+      background: #020617;
+      border: 1px solid #334155;
+      padding: 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-top: 12px;
+    }
+
+    .live-person {
+      padding: 6px 0;
+      border-bottom: 1px solid #334155;
+      font-size: 14px;
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>CCTV Crowd Monitoring Prototype</h1>
+    <div class="muted">Interactive pedestrian tracking, dwell-time analytics, and scene summaries</div>
+  </header>
+
+  <div class="controls">
+    <input type="file" id="videoInput" accept="video/*" />
+    <label>Dwell alert after:</label>
+    <input type="number" id="thresholdInput" value="5" min="1" max="30" style="width: 70px;" />
+    <span>seconds</span>
+    <button onclick="runAnalysis()">Run Analysis</button>
+    <button onclick="clearTracking()">Clear Tracking</button>
+    <a id="downloadLink" href="#" download style="display:none;">
+      <button>Download JSON Report</button>
+    </a>
+    <span id="loading"></span>
+  </div>
+
+  <div class="layout">
+    <div class="panel">
+      <h2>Video Monitor</h2>
+
+      <div class="video-wrap">
+        <video id="videoPlayer" controls></video>
+        <canvas id="overlayCanvas"></canvas>
+      </div>
+
+      <div class="definition">
+        <b>Interaction:</b> In overview mode, all tracked pedestrians are drawn. Select a person row and press
+        <b>Track</b> to jump to their first appearance, pause, and show only that ID. Press play to continue tracking only that person.
+        <br/>
+        <span class="muted">Far-field dense pedestrians are treated as a limitation rather than overclaimed as reliable IDs.</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Live Dashboard</h2>
+
+      <div class="cards">
+        <div class="card">
+          <div class="label">Detected Now</div>
+          <div class="value" id="detectedNow">-</div>
+        </div>
+        <div class="card">
+          <div class="label">Peak Count</div>
+          <div class="value" id="peakPeople">-</div>
+        </div>
+        <div class="card">
+          <div class="label">Unique Tracked</div>
+          <div class="value" id="uniquePeople">-</div>
+        </div>
+        <div class="card">
+          <div class="label">Alert People</div>
+          <div class="value" id="alertPeople">-</div>
+        </div>
+      </div>
+
+      <h3>Scene Description</h3>
+      <div id="sceneDescription" class="definition muted">
+        Run analysis to generate timestamp-level scene descriptions.
+      </div>
+
+      <h3>Live Frame Status</h3>
+      <div id="livePanel" class="selected-box muted">
+        Move or play the video to see timestamp-level status.
+      </div>
+
+      <h3>Events</h3>
+      <div id="eventList"></div>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <div class="panel">
+      <h2>Trackable People</h2>
+
+      <div style="margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+        <button onclick="setFilter('all')">All</button>
+        <button onclick="setFilter('long')">Long Dwell</button>
+        <button onclick="setFilter('slow')">Slow-moving</button>
+        <button onclick="setFilter('normal')">Normal</button>
+
+        <label style="margin-left: 12px;">Sort by:</label>
+        <select id="sortSelect" onchange="renderPeopleTable()">
+          <option value="first_seen">First appearance</option>
+          <option value="duration_desc">Longest duration</option>
+          <option value="duration_asc">Shortest duration</option>
+          <option value="id_asc">ID ascending</option>
+          <option value="status">Status severity</option>
+        </select>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Duration</th>
+            <th>Status</th>
+            <th>Main Zone</th>
+            <th>Path</th>
+          </tr>
+        </thead>
+        <tbody id="peopleTable"></tbody>
+      </table>
+    </div>
+
+    <div class="panel">
+      <h2>Selected Person Detail</h2>
+      <div id="selectedPerson" class="selected-box muted">
+        Select a person row to inspect movement details.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentReport = null;
+    let selectedPerson = null;
+    let trackedPersonId = null;
+    let currentFilter = "all";
+
+    async function runAnalysis() {
+      const input = document.getElementById("videoInput");
+      const loading = document.getElementById("loading");
+      const threshold = document.getElementById("thresholdInput").value;
+
+      if (!input.files.length) {
+        alert("Please choose a video first.");
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", input.files[0]);
+      formData.append("dwell_threshold", threshold);
+
+      loading.textContent = "Analyzing video...";
+      clearCanvas();
+
+      try {
+        const response = await fetch("/api/analyze", {
+          method: "POST",
+          body: formData
+        });
+
+        const report = await response.json();
+
+        if (report.error) {
+          alert(report.error);
+          return;
+        }
+
+        currentReport = report;
+        trackedPersonId = null;
+        renderReport(report);
+      } catch (err) {
+        console.error(err);
+        alert("Analysis failed. Check backend terminal.");
+      } finally {
+        loading.textContent = "";
+      }
+    }
+
+    function renderReport(report) {
+      const video = document.getElementById("videoPlayer");
+      video.src = report.source_video;
+
+      document.getElementById("uniquePeople").textContent = report.summary.unique_people_tracked;
+      document.getElementById("peakPeople").textContent = report.summary.peak_trackable_people;
+      document.getElementById("alertPeople").textContent = report.summary.alert_people_count;
+
+      const downloadLink = document.getElementById("downloadLink");
+      downloadLink.href = report.report_url;
+      downloadLink.style.display = "inline-block";
+
+      renderEvents(report.events);
+      renderPeopleTable();
+
+      video.onloadedmetadata = () => {
+        resizeCanvasToVideo();
+        updateLivePanel(video.currentTime);
+        drawOverlay();
+      };
+
+      video.ontimeupdate = () => {
+        updateLivePanel(video.currentTime);
+        drawOverlay();
+      };
+
+      video.onpause = drawOverlay;
+      video.onplay = drawOverlay;
+
+      window.onresize = () => {
+        resizeCanvasToVideo();
+        drawOverlay();
+      };
+
+      if (report.people.length > 0) {
+        showPerson(report.people[0], false);
+      }
+    }
+
+    function resizeCanvasToVideo() {
+      const video = document.getElementById("videoPlayer");
+      const canvas = document.getElementById("overlayCanvas");
+
+      canvas.width = video.clientWidth;
+      canvas.height = video.clientHeight;
+    }
+
+    function clearCanvas() {
+      const canvas = document.getElementById("overlayCanvas");
+      if (!canvas) return;
+
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    function getNearestFrame(currentTime) {
+      if (!currentReport || !currentReport.frames || currentReport.frames.length === 0) return null;
+
+      const fps = currentReport.fps || 30;
+      const index = Math.min(
+        currentReport.frames.length - 1,
+        Math.max(0, Math.round(currentTime * fps))
+      );
+
+      return currentReport.frames[index];
+    }
+
+    function getBoxColor(status) {
+      if (status === "long dwell / slow") return "#ef4444";
+      if (status === "long dwell") return "#f97316";
+      if (status === "slow-moving") return "#eab308";
+      return "#22c55e";
+    }
+
+    function drawOverlay() {
+      if (!currentReport) return;
+
+      const video = document.getElementById("videoPlayer");
+      const canvas = document.getElementById("overlayCanvas");
+      const ctx = canvas.getContext("2d");
+
+      resizeCanvasToVideo();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const frame = getNearestFrame(video.currentTime);
+      if (!frame) return;
+
+      const scaleX = canvas.width / currentReport.width;
+      const scaleY = canvas.height / currentReport.height;
+
+      frame.people.forEach(person => {
+        if (trackedPersonId !== null && person.id !== trackedPersonId) return;
+
+        const [x1, y1, x2, y2] = person.box;
+        const sx1 = x1 * scaleX;
+        const sy1 = y1 * scaleY;
+        const sx2 = x2 * scaleX;
+        const sy2 = y2 * scaleY;
+
+        const color = getBoxColor(person.status);
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = trackedPersonId === person.id ? 4 : 2;
+        ctx.strokeRect(sx1, sy1, sx2 - sx1, sy2 - sy1);
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.fillRect(sx1, Math.max(0, sy1 - 24), 190, 22);
+
+        ctx.fillStyle = color;
+        ctx.font = "13px Arial";
+        ctx.fillText(
+          `ID ${person.id} | ${person.dwell}s | ${person.status}`,
+          sx1 + 4,
+          Math.max(14, sy1 - 8)
+        );
+      });
+    }
+
+    function renderEvents(events) {
+      const eventList = document.getElementById("eventList");
+      eventList.innerHTML = "";
+
+      events.slice(0, 25).forEach(event => {
+        const div = document.createElement("div");
+        div.className = "alert";
+        div.innerHTML = `<b>${event.time}</b> — ${event.message}`;
+        eventList.appendChild(div);
+      });
+    }
+
+    function setFilter(filterName) {
+      currentFilter = filterName;
+      renderPeopleTable();
+    }
+
+    function renderPeopleTable() {
+      if (!currentReport) return;
+
+      const table = document.getElementById("peopleTable");
+      table.innerHTML = "";
+
+      let people = [...currentReport.people];
+
+      if (currentFilter === "long") {
+        people = people.filter(p => p.status.includes("long dwell"));
+      } else if (currentFilter === "slow") {
+        people = people.filter(p => p.status.includes("slow"));
+      } else if (currentFilter === "normal") {
+        people = people.filter(p => p.status === "normal");
+      }
+
+      const sortSelect = document.getElementById("sortSelect");
+      const sortMode = sortSelect ? sortSelect.value : "first_seen";
+
+      if (sortMode === "first_seen") {
+        people.sort((a, b) => a.first_seen_seconds - b.first_seen_seconds);
+      } else if (sortMode === "duration_desc") {
+        people.sort((a, b) => b.visible_duration - a.visible_duration);
+      } else if (sortMode === "duration_asc") {
+        people.sort((a, b) => a.visible_duration - b.visible_duration);
+      } else if (sortMode === "id_asc") {
+        people.sort((a, b) => a.id - b.id);
+      } else if (sortMode === "status") {
+        const rank = {
+          "long dwell / slow": 0,
+          "long dwell": 1,
+          "slow-moving": 2,
+          "normal": 3
+        };
+
+        people.sort((a, b) => {
+          const rankA = rank[a.status] ?? 99;
+          const rankB = rank[b.status] ?? 99;
+          return rankA - rankB;
+        });
+      }
+
+      people.slice(0, 120).forEach(person => {
+        const tr = document.createElement("tr");
+
+        tr.innerHTML = `
+          <td>#${person.id}</td>
+          <td>${person.visible_duration}s</td>
+          <td><span class="status">${person.status}</span></td>
+          <td>${person.main_zone}</td>
+          <td>${person.path}</td>
+        `;
+
+        tr.onclick = () => showPerson(person, false);
+        table.appendChild(tr);
+      });
+    }
+
+    function trackPerson(person) {
+      if (!person) return;
+
+      const video = document.getElementById("videoPlayer");
+      trackedPersonId = person.id;
+      selectedPerson = person;
+
+      video.currentTime = Math.max(0, person.first_seen_seconds);
+      video.pause();
+
+      updateLivePanel(video.currentTime);
+      setTimeout(drawOverlay, 100);
+    }
+
+    function clearTracking() {
+      trackedPersonId = null;
+      drawOverlay();
+      updateLivePanel(document.getElementById("videoPlayer").currentTime);
+    }
+
+    function showPerson(person, shouldTrack) {
+      selectedPerson = person;
+
+      const box = document.getElementById("selectedPerson");
+      box.className = "selected-box";
+      box.innerHTML = `
+        <b>Person ID:</b> #${person.id}<br/>
+        <b>Visible duration:</b> ${person.visible_duration}s<br/>
+        <b>Status:</b> <span class="status">${person.status}</span><br/>
+        <b>Main zone:</b> ${person.main_zone}<br/>
+        <b>Path:</b> ${person.path}<br/>
+        <b>First seen:</b> ${person.first_seen}<br/>
+        <b>Last seen:</b> ${person.last_seen}<br/>
+        <b>Movement:</b> ${person.total_movement_pixels}px<br/>
+        <b>Avg speed:</b> ${person.avg_speed_pixels_per_second}px/s<br/><br/>
+        <button onclick="trackPerson(selectedPerson)">Track</button>
+        <button onclick="clearTracking()">Clear Tracking</button>
+      `;
+
+      if (shouldTrack) trackPerson(person);
+    }
+
+    function updateLivePanel(currentTime) {
+      if (!currentReport) return;
+
+      const frame = getNearestFrame(currentTime);
+      if (!frame) return;
+
+      document.getElementById("detectedNow").textContent = frame.count;
+      document.getElementById("sceneDescription").textContent = frame.description;
+
+      const liveBox = document.getElementById("livePanel");
+
+      const activePeople = trackedPersonId === null
+        ? frame.people
+        : frame.people.filter(p => p.id === trackedPersonId);
+
+      const activePeopleHtml = activePeople.slice(0, 10).map(p => `
+        <div class="live-person">
+          <b>#${p.id}</b> —
+          ${p.dwell}s,
+          <span class="status">${p.status}</span>,
+          ${p.zone},
+          ${p.speed}px/s
+        </div>
+      `).join("");
+
+      liveBox.className = "selected-box";
+      liveBox.innerHTML = `
+        <b>Current timestamp:</b> ${currentTime.toFixed(1)}s<br/>
+        <b>Mode:</b> ${trackedPersonId === null ? "Overview" : "Tracking #" + trackedPersonId}<br/>
+        <b>Detected now:</b> ${frame.count}<br/>
+        <b>Active IDs:</b> ${frame.people.map(p => "#" + p.id).join(", ") || "None"}<br/><br/>
+        <b>${trackedPersonId === null ? "Active tracked people" : "Selected tracked person"}:</b><br/>
+        ${activePeopleHtml || "<span class='muted'>Selected person is not visible at this timestamp.</span>"}
+      `;
+    }
+  </script>
+</body>
+</html>
